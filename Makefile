@@ -13,6 +13,9 @@ DEBUG = 1
 USBC_VERSION = 1
 # optimization for size
 OPT = -Os
+# Uncomment below, or build with WASM_DEMO=1, to cycle through all built-in
+# WebAssembly programs and show their status, frame time and free RAM
+# WASM_DEMO = 1
 
 
 #######################################
@@ -80,7 +83,15 @@ src/xbm.c \
 src/resource.c \
 src/animation.c \
 src/font.c \
+src/heap.c \
+src/player.c \
+src/wasm/anim.c \
+src/wasm/arena.c \
+src/wasm/programs.c \
+$(WASM3_SOURCES)
 
+
+include src/wasm/wasm3.mk
 
 # ASM sources
 ASM_SOURCES =  \
@@ -125,11 +136,12 @@ C_INCLUDES =  \
 -ICH5xx_ble_firmware_library/RVMSIS \
 -ICH5xx_ble_firmware_library/Core \
 -ICH5xx_ble_firmware_library/BLE \
+-I$(WASM3_DIR) \
 
 # compile gcc flags
 ASFLAGS = $(MCU) $(AS_INCLUDES) $(OPT) -Wall -fdata-sections -ffunction-sections
 
-CFLAGS = $(MCU) $(C_INCLUDES) $(OPT) -Wall -fdata-sections -ffunction-sections
+CFLAGS = $(MCU) $(C_INCLUDES) $(OPT) -Wall -fdata-sections -ffunction-sections -include src/highcode.h $(WASM3_DEFS)
 
 ifeq ($(DEBUG), 1)
 CFLAGS += -g -gdwarf-2 -DDEBUG=$(DEBUG)
@@ -145,7 +157,14 @@ ifneq ($(WCH_INTERRUPT), 1)
 CFLAGS += -DINT_SOFT
 endif
 
+ifeq ($(WASM_DEMO), 1)
+CFLAGS += -DWASM_DEMO=$(WASM_DEMO)
+endif
+
 CFLAGS += -DVERSION='"$(VERSION)"' -DVERSION_ABBR='"$(VERSION_ABBR)"'
+
+# The firmware's DEBUG would also switch on wasm3's own diagnostics
+$(BUILD_DIR)/$(WASM3_DIR)/%.o: CFLAGS += -UDEBUG -w $(WASM3_ALLOC)
 
 # Generate dependency information
 CFLAGS += -MMD -MP
