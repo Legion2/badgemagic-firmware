@@ -16,6 +16,7 @@ typedef struct {
 	uint32_t pin;
 } pinctrl_t;
 
+__HIGH_CODE
 static void gpio_buf_set(pinctrl_t pinctl, tristate_t state)
 {
 	if (state == FLOATING) {
@@ -35,22 +36,6 @@ void led_setDriveStrength(int is_20mA)
 	drive_strength = is_20mA;
 }
 
-static void gpio_buf_apply(
-				volatile uint8_t *gpio_base, 
-				uint32_t *port, uint32_t *cfg, 
-				uint32_t *mask)
-{
-	if (drive_strength) {
-		uint32_t *drv = (uint32_t *)(gpio_base + GPIO_PD_DRV);
-		*drv = (*drv & ~*mask) | (*cfg & *mask);
-	}
-	uint32_t *dir = (uint32_t *)(gpio_base + GPIO_DIR);
-	*dir = (*dir & ~*mask) | (*cfg & *mask);
-
-	uint32_t *out = (uint32_t *)(gpio_base + GPIO_OUT);
-	*out = (*out & ~*mask) | (*port & *mask);
-}
-
 static uint32_t PA_buf;
 static uint32_t PB_buf;
 static uint32_t PAcfg_buf;
@@ -58,9 +43,28 @@ static uint32_t PBcfg_buf;
 static uint32_t PA_mask;
 static uint32_t PB_mask;
 
-#define GPIO_APPLY_ALL() \
-	gpio_buf_apply(BA_PA, &PA_buf, &PAcfg_buf, &PA_mask); \
-	gpio_buf_apply(BA_PB, &PB_buf, &PBcfg_buf, &PB_mask)
+#define GPIO_REG(base, reg) (*(volatile uint32_t *)((base) + (reg)))
+
+// All LED pins float while the levels change, so no LED of the wrong column
+// lights up between the two port writes.
+__HIGH_CODE
+static void gpio_apply_all()
+{
+	GPIO_REG(BA_PA, GPIO_DIR) &= ~PA_mask;
+	GPIO_REG(BA_PB, GPIO_DIR) &= ~PB_mask;
+
+	GPIO_REG(BA_PA, GPIO_OUT) = (GPIO_REG(BA_PA, GPIO_OUT) & ~PA_mask) | (PA_buf & PA_mask);
+	GPIO_REG(BA_PB, GPIO_OUT) = (GPIO_REG(BA_PB, GPIO_OUT) & ~PB_mask) | (PB_buf & PB_mask);
+	if (drive_strength) {
+		GPIO_REG(BA_PA, GPIO_PD_DRV) = (GPIO_REG(BA_PA, GPIO_PD_DRV) & ~PA_mask) | (PAcfg_buf & PA_mask);
+		GPIO_REG(BA_PB, GPIO_PD_DRV) = (GPIO_REG(BA_PB, GPIO_PD_DRV) & ~PB_mask) | (PBcfg_buf & PB_mask);
+	}
+
+	GPIO_REG(BA_PA, GPIO_DIR) |= PAcfg_buf & PA_mask;
+	GPIO_REG(BA_PB, GPIO_DIR) |= PBcfg_buf & PB_mask;
+}
+
+#define GPIO_APPLY_ALL() gpio_apply_all()
 
 #define PINCTRL(x, pin) {	\
 	&P##x##_buf, 		\
@@ -108,12 +112,14 @@ void led_init()
 	}
 }
 
+__HIGH_CODE
 void leds_releaseall() {
 	for (int i=0; i<LED_PINCOUNT; i++)
 		gpio_buf_set(led_pins[i], FLOATING);
 	GPIO_APPLY_ALL();
 }
 
+__HIGH_CODE
 static void led_write2dcol_raw(int dcol, uint32_t val)
 {
 	// TODO: assert params
@@ -126,6 +132,7 @@ static void led_write2dcol_raw(int dcol, uint32_t val)
 	GPIO_APPLY_ALL();
 }
 
+__HIGH_CODE
 static uint32_t combine_cols(uint16_t col1_val, uint16_t col2_val) 
 {
 	uint32_t dval = 0;
@@ -142,6 +149,7 @@ static uint32_t combine_cols(uint16_t col1_val, uint16_t col2_val)
 	return dval;
 }
 
+__HIGH_CODE
 void led_write2dcol(int dcol, uint16_t col1_val, uint16_t col2_val)
 {
 	// first leds in first two columns are switched
