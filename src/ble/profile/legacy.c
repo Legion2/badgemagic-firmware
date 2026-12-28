@@ -8,7 +8,7 @@ static const uint16_t ServiceUUID = 0xFEE0;
 static const gattAttrType_t service = {2, (uint8_t *)&ServiceUUID};
 
 static const uint16_t RxCharUUID = 0xFEE1;
-static uint8 RxCharProps = GATT_PROP_WRITE;
+static uint8 RxCharProps = GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP;
 static uint8 RxCharVal[16];
 
 extern volatile uint16_t fb[LED_COLS];
@@ -20,30 +20,7 @@ static gattAttribute_t attr_table[] = {
 	CHAR_VAL_DECLAR(&RxCharUUID, 2, GATT_PERMIT_WRITE, RxCharVal),
 };
 
-extern void still(bm_t *bm, uint16_t *fb, int frame);
-
-void write_error_code(uint16_t c, uint16_t data_len, uint16_t len, uint8_t code)
-{
-	// write last columns
-	fb[LED_COLS - 4] = c;
-	fb[LED_COLS - 3] = data_len;
-	fb[LED_COLS - 2] = len;
-	fb[LED_COLS - 1] = code;
-}
-
-// Add structure to hold transfer state
-typedef struct {
-    uint16_t counter;
-    uint16_t data_len;
-    uint16_t total_size;
-    uint8_t *data;
-} transfer_state_t;
-
-// Make transfer state per connection
-static transfer_state_t transfer_state = {0};
-
 /**
- * New Protocol:
  * - 1 byte sequence number (valid values are 0-5)
  * - 16 bytes payload to write at offset into fb
  */
@@ -58,13 +35,13 @@ static bStatus_t receive(uint8_t *val, uint16_t len)
         return ATT_ERR_INSUFFICIENT_KEY_SIZE;
     }
 
-    uint16_t offset = sequence_number * 16;
-    uint16_t bytes_to_write = 16;
-    if (sequence_number == 5) {
-        bytes_to_write = 8;
+    // Frames only reach the display complete, so a half-received one never shows
+    static uint16_t incoming[LED_COLS];
+    int is_last = sequence_number == 5;
+    memcpy((uint8_t *)incoming + sequence_number * 16, val + 1, is_last ? 8 : 16);
+    if (is_last) {
+        memcpy((void *)fb, incoming, sizeof(incoming));
     }
-
-    memcpy(fb + offset / 2, val + 1, bytes_to_write);
     return SUCCESS;
 }
 

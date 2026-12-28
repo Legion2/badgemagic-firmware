@@ -18,7 +18,7 @@ OPT = -Os
 #######################################
 # Get current version
 #######################################
-VERSION = $(shell git describe --tags --dirty)
+VERSION = $(shell git describe --tags --dirty --always)
 VERSION_ABBR = $(shell git describe --abbrev=0 --tags 2>/dev/null || echo "unknown")
 # ifeq ($(VERSION_ABBR),unknown)
 # 	$(warning Unable to determine version from git tags)
@@ -102,7 +102,9 @@ BIN = $(CP) -O binary -S
 # CFLAGS
 #######################################
 # cpu
-CPU = -march=rv32imac -mabi=ilp32 -msmall-data-limit=8 
+# GCC 12 and later moved the CSR instructions into the separate zicsr extension
+ZICSR = $(shell echo | $(CC) -march=rv32imac_zicsr -mabi=ilp32 -x c -c - -o /dev/null 2>/dev/null && echo _zicsr)
+CPU = -march=rv32imac$(ZICSR) -mabi=ilp32 -msmall-data-limit=8 
 
 # fpu
 FPU = 
@@ -134,6 +136,12 @@ endif
 
 ifeq ($(USBC_VERSION), 1)
 CFLAGS += -DUSBC_VERSION=$(USBC_VERSION)
+endif
+
+# Only the MounRiver GCC knows the hardware-stacking interrupt attribute; elsewhere save registers in software
+WCH_INTERRUPT = $(shell echo 'void f(void) __attribute__((interrupt("WCH-Interrupt-fast")));' | $(CC) -Werror=attributes -x c -c - -o /dev/null 2>/dev/null && echo 1)
+ifneq ($(WCH_INTERRUPT), 1)
+CFLAGS += -DINT_SOFT
 endif
 
 CFLAGS += -DVERSION='"$(VERSION)"' -DVERSION_ABBR='"$(VERSION_ABBR)"'
