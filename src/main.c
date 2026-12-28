@@ -384,24 +384,6 @@ static int bat_raw2percent(int r)
 	return 100;
 }
 
-static void fb_putchar(char c, int col, int row)
-{
-	for (int i=0; i < 6; i++) {
-		if (col + i >= LED_COLS) break;
-		fb[col + i] = (fb[col + i] & ~(0x7f << row)) 
-				| (font5x7[c - ' '][i] << row);
-	}
-}
-
-static void fb_puts(char *s, int len, int col, int row)
-{
-	while (*s && len--) {
-		fb_putchar(*s, col, row);
-		col += 6;
-		s++;
-	}
-}
-
 static void disp_charging()
 {
 	int blink = 0;
@@ -446,6 +428,7 @@ int main()
 	btn_onOnePress(KEY1, change_mode);
 	btn_onOnePress(KEY2, bm_transition);
 	btn_onLongPress(KEY1, change_brightness);
+	btn_onLongPress(KEY2, ble_pairing_button);
 
 	disp_charging();
 	
@@ -455,6 +438,12 @@ int main()
 
 	// set all pixels to same value for debug (find crashes)
 	// memset(fb, 0xbeef, sizeof(fb));
+
+	// The radio must preempt these: a late radio interrupt breaks the
+	// integrity check of an encrypted link, which drops the connection
+	PFIC_SetPriority(TMR0_IRQn, 0x80);
+	PFIC_SetPriority(TMR3_IRQn, 0x80);
+	PFIC_SetPriority(USB_IRQn, 0x80);
 
 	ble_setup();
 

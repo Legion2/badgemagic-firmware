@@ -1,5 +1,11 @@
+#include <string.h>
+
+#include "CH58x_common.h"
 #include "CH58xBLE_LIB.h"
 #include "setup.h"
+
+#include "../font.h"
+#include "../leddrv.h"
 
 #define ADV_UUID    (0xFEE0)
 
@@ -23,6 +29,19 @@ typedef struct
 #define MAX_CONN_INTERVAL   100 // Connection interval (units of 1.25ms)
 
 #define CONN_TIMEOUT        100 // Supervision timeout (units of 10ms)
+
+#define PAIRING_TIMEOUT     48000 // Time a link may stay unauthenticated (units of 0.625ms)
+#define PAIRING_WINDOW      96000 // Time new devices may pair after the button (units of 0.625ms)
+#define NOTICE_TIME         3200 // Time a notice stays on the display (units of 0.625ms)
+#define RETRY_DELAY         160 // (units of 0.625ms)
+
+#define PAIRING_TIMEOUT_EVT (1 << 0)
+#define FORGET_BONDS_EVT    (1 << 1)
+#define CLEAR_NOTICE_EVT    (1 << 2)
+#define PAIRING_BUTTON_EVT  (1 << 3)
+#define CLOSE_PAIRING_EVT   (1 << 4)
+
+extern volatile uint16_t fb[LED_COLS];
 
 // GAP - SCAN RSP data (max size = 31 bytes)
 static uint8 scanRspData[] = {
@@ -75,6 +94,71 @@ static void initConn(peripheralConnItem_t *conn)
 	conn->connTimeout = 0;
 }
 
+static int is_connected()
+{
+	return conn_list.connHandle != GAP_CONNHANDLE_INIT;
+}
+
+// Set while the display shows a pairing notice instead of a frame
+static uint8 notice_shown = FALSE;
+
+static void show_notice(char *text)
+{
+	memset((void *)fb, 0, sizeof(fb));
+	fb_puts(text, 6, 4, 2);
+	notice_shown = TRUE;
+}
+
+static void clear_notice()
+{
+	if(notice_shown) {
+		memset((void *)fb, 0, sizeof(fb));
+		notice_shown = FALSE;
+	}
+}
+
+// The passcode is readable by anyone near the badge, so new devices only
+// pair for a while after its owner pressed the button
+static uint8 pairing_open = FALSE;
+
+static void pairing_onPasscode(uint8_t *deviceAddr, uint16_t connHandle,
+				uint8_t uiInputs, uint8_t uiOutputs)
+{
+	if(!pairing_open) {
+		GAPRole_TerminateLink(connHandle);
+		return;
+	}
+
+	// The stack's generator alone is predictable; the free-running timers
+	// are read at a moment set by the radio, which an attacker cannot time
+	uint32_t passcode = (tmos_rand() ^ (R32_TMR3_COUNT * 2654435761u)
+				^ R32_TMR0_COUNT) % 1000000;
+
+	char digits[] = "000000";
+	uint32_t rest = passcode;
+	for(int i = 5; i >= 0; i--, rest /= 10) {
+		digits[i] = '0' + rest % 10;
+	}
+	show_notice(digits);
+
+	GAPBondMgr_PasscodeRsp(connHandle, SUCCESS, passcode);
+}
+
+static void pairing_onState(uint16_t connHandle, uint8_t state, uint8_t status)
+{
+	if(state == GAPBOND_PAIRING_STATE_STARTED) {
+		return;
+	}
+	if(status != SUCCESS) {
+		GAPRole_TerminateLink(connHandle);
+		return;
+	}
+	if(state == GAPBOND_PAIRING_STATE_COMPLETE) {
+		pairing_open = FALSE;
+	}
+	clear_notice();
+}
+
 static void processTMOSMsg(tmos_event_hdr_t *pMsg)
 {
 	switch(pMsg->event) {
@@ -92,8 +176,7 @@ static void link_onEstablished(gapRoleEvent_t *pe)
 {
 	gapEstLinkReqEvent_t *e = (gapEstLinkReqEvent_t *)pe;
 
-	// If already connected
-	if(conn_list.connHandle != GAP_CONNHANDLE_INIT) {
+	if(is_connected()) {
 		// Only allow 1 connection, so the new connection will be dropped:
 		GAPRole_TerminateLink(e->connectionHandle);
 		GAPRole_PeripheralConnParamUpdateReq(e->connectionHandle,
@@ -109,6 +192,8 @@ static void link_onEstablished(gapRoleEvent_t *pe)
 	conn_list.connSlaveLatency = e->connLatency;
 	conn_list.connTimeout = e->connTimeout;
 	enable_advertising(FALSE);
+	// An unpaired central must not hold the only connection forever
+	tmos_start_task(taskid, PAIRING_TIMEOUT_EVT, PAIRING_TIMEOUT);
 }
 
 static void link_onTerminated(gapRoleEvent_t *pe)
@@ -118,6 +203,8 @@ static void link_onTerminated(gapRoleEvent_t *pe)
 	enable_advertising(TRUE);
 
 	if(event->connectionHandle == conn_list.connHandle) {
+		tmos_stop_task(taskid, PAIRING_TIMEOUT_EVT);
+		clear_notice();
 		conn_list.connHandle = GAP_CONNHANDLE_INIT;
 		conn_list.connInterval = 0;
 		conn_list.connSlaveLatency = 0;
@@ -179,7 +266,8 @@ static gapRolesBroadcasterCBs_t broadcast_handlers = {
 
 // GAP Bond Manager Callbacks
 static gapBondCBs_t bond_managers = {
-	NULL,
+	pairing_onPasscode,
+	pairing_onState,
 	NULL
 };
 
@@ -195,7 +283,54 @@ static uint16 peripheral_task(uint8 task_id, uint16 events)
 		return (events ^ SYS_EVENT_MSG);
 	}
 
+	if(events & PAIRING_TIMEOUT_EVT) {
+		if(is_connected() && !linkDB_State(conn_list.connHandle, LINK_AUTHENTICATED)) {
+			GAPRole_TerminateLink(conn_list.connHandle);
+		}
+		return (events ^ PAIRING_TIMEOUT_EVT);
+	}
+
+	if(events & FORGET_BONDS_EVT) {
+		if(is_connected()) {
+			// The stack only erases bonds while no link uses them
+			GAPRole_TerminateLink(conn_list.connHandle);
+			tmos_start_task(taskid, FORGET_BONDS_EVT, RETRY_DELAY);
+		} else {
+			GAPBondMgr_SetParameter(GAPBOND_ERASE_ALLBONDS, 0, NULL);
+			show_notice("UNPAIR");
+			tmos_start_task(taskid, CLEAR_NOTICE_EVT, NOTICE_TIME);
+		}
+		return (events ^ FORGET_BONDS_EVT);
+	}
+
+	if(events & PAIRING_BUTTON_EVT) {
+		if(pairing_open) {
+			tmos_set_event(taskid, FORGET_BONDS_EVT);
+		} else {
+			pairing_open = TRUE;
+			show_notice("PAIR");
+			tmos_start_task(taskid, CLOSE_PAIRING_EVT, PAIRING_WINDOW);
+			tmos_start_task(taskid, CLEAR_NOTICE_EVT, NOTICE_TIME);
+		}
+		return (events ^ PAIRING_BUTTON_EVT);
+	}
+
+	if(events & CLOSE_PAIRING_EVT) {
+		pairing_open = FALSE;
+		return (events ^ CLOSE_PAIRING_EVT);
+	}
+
+	if(events & CLEAR_NOTICE_EVT) {
+		clear_notice();
+		return (events ^ CLEAR_NOTICE_EVT);
+	}
+
 	return 0;
+}
+
+void ble_pairing_button(void)
+{
+	tmos_set_event(taskid, PAIRING_BUTTON_EVT);
 }
 
 void ble_enable_advertise()
@@ -228,12 +363,12 @@ static void gap_init()
 	GAP_SetParamValue(TGAP_DISC_ADV_INT_MIN, MIN_ADV_INTERVAL);
 	GAP_SetParamValue(TGAP_DISC_ADV_INT_MAX, MAX_ADV_INTERVAL);
 
-	static uint32 passkey = 0; // passkey "000000"
-	static uint8  pairMode = GAPBOND_PAIRING_MODE_NO_PAIRING;
-	static uint8  mitm = FALSE;
-	static uint8  bonding = FALSE;
+	// Asking for security on connect makes the central pair before it sends
+	// frames, which as write commands would otherwise be dropped silently
+	static uint8  pairMode = GAPBOND_PAIRING_MODE_INITIATE;
+	static uint8  mitm = TRUE;
+	static uint8  bonding = TRUE;
 	static uint8  ioCap = GAPBOND_IO_CAP_DISPLAY_ONLY;
-	GAPBondMgr_SetParameter(GAPBOND_PERI_DEFAULT_PASSCODE, sizeof(uint32), &passkey);
 	GAPBondMgr_SetParameter(GAPBOND_PERI_PAIRING_MODE, sizeof(uint8), &pairMode);
 	GAPBondMgr_SetParameter(GAPBOND_PERI_MITM_PROTECTION, sizeof(uint8), &mitm);
 	GAPBondMgr_SetParameter(GAPBOND_PERI_IO_CAPABILITIES, sizeof(uint8), &ioCap);
