@@ -29,6 +29,22 @@
 
 static __attribute__((aligned(4))) uint32_t MEM_BUF[BLE_MEMHEAP_SIZE / 4];
 
+// Bonds live at the end of the data flash, clear of the bitmaps stored from its start
+#define BOND_STORE_ADDR     (EEPROM_MAX_SIZE - 2 * EEPROM_PAGE_SIZE)
+
+static uint32_t flash_read(uint32_t addr, uint32_t words, uint32_t *buf)
+{
+	EEPROM_READ(addr, buf, words * 4);
+	return 0;
+}
+
+static uint32_t flash_write(uint32_t addr, uint32_t words, uint32_t *buf)
+{
+	EEPROM_ERASE(addr, words * 4);
+	EEPROM_WRITE(addr, buf, words * 4);
+	return 0;
+}
+
 static void lsi_calib(void)
 {
 	Calibration_LSI(Level_128);
@@ -61,6 +77,12 @@ void ble_hardwareInit(void)
 	cfg.ConnectNumber = (PERIPHERAL_MAX_CONNECTION & 3) | (CENTRAL_MAX_CONNECTION << 2);
 
 	cfg.SelRTCClock = 1 << 7;
+
+	cfg.SNVAddr = BOND_STORE_ADDR;
+	cfg.SNVBlock = EEPROM_PAGE_SIZE;
+	cfg.SNVNum = 1;
+	cfg.readFlashCB = flash_read;
+	cfg.writeFlashCB = flash_write;
 
 	cfg.rcCB = lsi_calib;
 

@@ -1,5 +1,10 @@
 #include <stdint.h>
 
+#include "font.h"
+#include "leddrv.h"
+
+extern volatile uint16_t fb[LED_COLS];
+
 uint8_t font5x7[][6] = { //Font 5x7
 	{0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // 20 ' '
 	{0x00, 0x00, 0x00, 0x5f, 0x00, 0x00}, // 21 !
@@ -98,3 +103,21 @@ uint8_t font5x7[][6] = { //Font 5x7
 	{0x00, 0x10, 0x08, 0x08, 0x10, 0x08}, // 7e ->
 	{0x00, 0x78, 0x46, 0x41, 0x46, 0x78}  // 7f <-
 };
+
+void fb_putchar(char c, int col, int row)
+{
+	for (int i=0; i < 6; i++) {
+		if (col + i >= LED_COLS) break;
+		fb[col + i] = (fb[col + i] & ~(0x7f << row))
+				| (font5x7[c - ' '][i] << row);
+	}
+}
+
+void fb_puts(char *s, int len, int col, int row)
+{
+	while (*s && len--) {
+		fb_putchar(*s, col, row);
+		col += 6;
+		s++;
+	}
+}

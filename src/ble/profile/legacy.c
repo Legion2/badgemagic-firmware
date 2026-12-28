@@ -17,7 +17,7 @@ static gattAttribute_t attr_table[] = {
 	ATTR_DECLAR(primaryServiceUUID, 2, GATT_PERMIT_READ, &service),
 
 	CHAR_DECLAR(&RxCharProps),
-	CHAR_VAL_DECLAR(&RxCharUUID, 2, GATT_PERMIT_WRITE, RxCharVal),
+	CHAR_VAL_DECLAR(&RxCharUUID, 2, GATT_PERMIT_WRITE | GATT_PERMIT_AUTHEN_WRITE, RxCharVal),
 };
 
 /**
@@ -50,6 +50,11 @@ static bStatus_t write_handler(uint16 connHandle, gattAttribute_t *pAttr,
 {
 	if(gattPermitAuthorWrite(pAttr->permissions)) {
 		return ATT_ERR_INSUFFICIENT_AUTHOR;
+	}
+
+	// Write commands carry no response, so the stack has nothing to reject them with
+	if(!linkDB_State(connHandle, LINK_AUTHENTICATED)) {
+		return ATT_ERR_INSUFFICIENT_AUTHEN;
 	}
 
 	uint16_t uuid = BUILD_UINT16(pAttr->type.uuid[0], pAttr->type.uuid[1]);
