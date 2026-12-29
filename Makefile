@@ -68,6 +68,7 @@ src/ble/profile/devinfo.c \
 src/ble/setup.c \
 src/ble/peripheral.c \
 src/data.c \
+src/update.c \
 src/usb/utils.c \
 src/usb/setup.c \
 src/usb/ctrl.c \
