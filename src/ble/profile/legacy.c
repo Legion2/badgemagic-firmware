@@ -2,6 +2,7 @@
 
 #include "../../data.h"
 #include "../../power.h"
+#include "../../update.h"
 #include "../../leddrv.h"
 
 static const uint16_t ServiceUUID = 0xFEE0;
@@ -28,6 +29,10 @@ static bStatus_t receive(uint8_t *val, uint16_t len)
 {
     if (len != 17) {
         return ATT_ERR_INSUFFICIENT_KEY_SIZE;
+    }
+
+    if (val[0] & UPDATE_PACKET) {
+        return update_receive(val);
     }
 
     uint8_t sequence_number = val[0];
