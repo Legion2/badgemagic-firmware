@@ -28,6 +28,7 @@ cp .env.template .env
 - Simplify the bluetooth protocol and allow sending streaming full framebuffers over BLE while the device is on
 
 - Require Bluetooth pairing before frames are accepted, see [Pairing](#pairing)
+- Install firmware over Bluetooth, see [Updating over Bluetooth](#updating-over-bluetooth)
 
 ## Pairing
 
@@ -55,6 +56,19 @@ wchisp flash badgemagic-ch582.bin
 Where badgemagic-ch582.bin is the binary downloaded above, the .elf file also
 works.
 
+
+### Updating over Bluetooth
+
+Once this firmware is on the badge, later versions can be installed from a paired computer without opening the bootloader:
+
+```
+pip install bleak
+./ble-update.py build/badgemagic-ch582.bin
+```
+
+The badge collects the image in the unused upper half of its flash, and only replaces the running firmware when the checksum matches. A transfer takes about two minutes and resumes after a dropped connection. Paired devices are kept.
+
+Every paired device can install firmware this way. The update goes through the firmware itself: an image without it, or one whose Bluetooth does not work, has to be replaced through the bootloader as described above. The same applies if power is lost in the few seconds in which the new image is copied into place. Images are limited to 224 KiB.
 
 ## Usage
 
